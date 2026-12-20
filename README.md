@@ -103,6 +103,12 @@ No install and no server to manage: a GitHub Codespace is a cloud machine with a
 
 Next time, reopen the same codespace from **Code → Codespaces**. It starts in under a minute and the app starts with it.
 
+**One-click launch on Windows:** `tools/open-codegrind.ps1` wakes the codespace through the GitHub CLI, waits until the app answers, and opens it in your browser. That takes about 15 seconds from a stopped codespace. Make a desktop shortcut to it with the target below (use `tools\codegrind.ico` as its icon). It needs `gh` signed in with the codespace permission (`gh auth refresh -h github.com -s codespace`).
+
+```
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\tools\open-codegrind.ps1"
+```
+
 - **Private:** the app's address only works for your signed-in GitHub account. Forwarded ports are private by default, so keep port 5173 set to private.
 - **It sleeps:** a codespace stops after about 30 minutes of inactivity. Your code and notes are kept in your browser; the codespace keeps its files until you delete it.
 - **Free hours:** check usage under GitHub **Settings → Billing**. Without a payment method on file, GitHub stops codespaces when the free hours run out instead of charging you.
@@ -171,6 +177,7 @@ data/problems.js      generated problem list (window.PROBLEMS)
 tools/build_data.py   builds data/problems.js
 tools/selftest.py     runs a solution in every language (used by the Docker build and Codespaces)
 tools/codespace-start.sh  starts the app inside a GitHub Codespace
+tools/open-codegrind.ps1  Windows launcher: wakes the codespace and opens the app
 .devcontainer/        GitHub Codespaces setup (builds the Dockerfile's toolchains stage)
 Dockerfile            container with all 7 toolchains, for private deployment
 ```
