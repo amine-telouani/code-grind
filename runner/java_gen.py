@@ -247,9 +247,9 @@ def compile_and_run(javac, solution_code, driver, work, compile_timeout, execute
     with open(os.path.join(work, 'CgMain.java'), 'w', encoding='utf-8') as f:
         f.write(JAVA_DRIVER_HEAD + driver)
     out = os.path.join(work, 'out')
-    c = subprocess.run([javac, '-encoding', 'UTF-8', '-nowarn', '-Xlint:none', '-d', out,
-                        'Solution.java', 'CgMain.java'],
-                       cwd=work, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=compile_timeout)
+    from compiled import run_proc
+    c = run_proc([javac, '-encoding', 'UTF-8', '-nowarn', '-Xlint:none', '-d', out, 'Solution.java', 'CgMain.java'],
+                 compile_timeout, work)
     if c.returncode != 0:
         msg = clean(c.stderr + c.stdout, work)
         msg = '\n'.join(l for l in msg.splitlines() if not re.match(r'^(Note:|\d+ errors?$)', l))

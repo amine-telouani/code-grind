@@ -12,7 +12,7 @@ solution for every test case and prints:
 run() compiles, executes and returns the same shape as runner/harness.py:
 {"results": [{"output"|"error", "ms", "stdout"}, ...]} or {"compileError": str}.
 """
-import json, os, re, shutil, subprocess, threading
+import json, os, re, shutil, signal, subprocess, threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, 'cache')
@@ -278,8 +278,7 @@ def cpp_pch_dir(gpp):
             with open(os.path.join(d, 'cg.h'), 'w') as f:
                 f.write('#include <bits/stdc++.h>\n')
         if not os.path.exists(gch):
-            subprocess.run([gpp, '-std=c++17', '-O2', '-x', 'c++-header', '-o', gch, os.path.join(d, 'cg.h')],
-                           capture_output=True, timeout=COMPILE_TIMEOUT)
+            run_proc([gpp, '-std=c++17', '-O2', '-x', 'c++-header', '-o', gch, os.path.join(d, 'cg.h')], COMPILE_TIMEOUT, d)
     return d
 
 
@@ -906,6 +905,47 @@ def dotnet_tfm(dotnet):
         return 'net8.0'
 
 
+# ================================================================== processes
+SECRET_ENV = re.compile(r'PASSWORD|SECRET|TOKEN|API_?KEY|CREDENTIAL|PRIVATE', re.I)
+
+
+def clean_env():
+    """Environment for compilers and user programs, without the server's secrets."""
+    return {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}
+
+
+def _user_limits():  # runs in the child just before exec (POSIX only)
+    import resource
+    for name, value in (('RLIMIT_CORE', 0), ('RLIMIT_FSIZE', 64 << 20), ('RLIMIT_CPU', 30),
+                        ('RLIMIT_NPROC', 4096), ('RLIMIT_STACK', 512 << 20)):
+        try:
+            res = getattr(resource, name)
+            soft, hard = resource.getrlimit(res)
+            v = value if hard == resource.RLIM_INFINITY else min(value, hard)
+            resource.setrlimit(res, (v, hard if name in ('RLIMIT_STACK',) else v))
+        except (ValueError, OSError, AttributeError):
+            pass
+
+
+def run_proc(cmd, timeout, cwd, limits=False):
+    """subprocess.run, but secrets are scrubbed, user programs get resource limits on POSIX,
+    and a timeout kills the whole process group (not just the direct child)."""
+    posix = os.name == 'posix'
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8',
+                         errors='replace', env=clean_env(), start_new_session=posix,
+                         preexec_fn=_user_limits if (posix and limits) else None)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL) if posix else p.kill()
+        except OSError:
+            pass
+        p.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 # ================================================================== running
 def tool(lang):
     if lang == 'java':
@@ -933,7 +973,10 @@ INSTALL_HINT = {
 CRASH_CODES = {3221225477: 'Segmentation fault (access violation): check for out-of-bounds or null pointer access',
                3221225725: 'Stack overflow: check for unbounded recursion',
                3221225620: 'Integer division by zero',
-               -11: 'Segmentation fault', -6: 'Aborted', -8: 'Floating point exception (division by zero?)'}
+               -11: 'Segmentation fault: check for out-of-bounds or null pointer access (or very deep recursion)',
+               -6: 'Aborted', -8: 'Floating point exception (division by zero?)',
+               -9: 'Killed: the program probably used too much memory', -24: 'CPU time limit exceeded',
+               -25: 'Output file too large', 134: 'Aborted', 137: 'Killed: the program probably used too much memory'}
 
 
 def clean_compiler_output(text, work):
@@ -1010,7 +1053,7 @@ def compile_and_run_native(lang, exe, src, work):
         cmd = [exe, '--edition', '2021', '-C', 'opt-level=2', '-A', 'warnings', '-o', binary, path]
     if os.name == 'nt' and lang in ('c', 'cpp'):
         cmd[1:1] = ['-static', '-Wl,--stack,268435456']
-    c = subprocess.run(cmd, cwd=work, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=COMPILE_TIMEOUT)
+    c = run_proc(cmd, COMPILE_TIMEOUT, work)
     if c.returncode != 0:
         msg = clean_compiler_output(c.stderr + c.stdout, work)
         if lang == 'rust':
@@ -1039,7 +1082,7 @@ def compile_and_run_cs(exe, solution, driver):
             f.write(text)
     restored = os.path.exists(os.path.join(d, 'obj', 'project.assets.json'))
     cmd = [exe, 'build', '-c', 'Release', '-nologo', '-v', 'q', '-clp:NoSummary;ErrorsOnly'] + (['--no-restore'] if restored else [])
-    c = subprocess.run(cmd, cwd=d, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=COMPILE_TIMEOUT)
+    c = run_proc(cmd, COMPILE_TIMEOUT, d)
     if c.returncode != 0:
         lines = [l for l in (c.stdout + c.stderr).splitlines() if 'error' in l]
         msg = clean_compiler_output('\n'.join(dict.fromkeys(lines)), d)
@@ -1052,7 +1095,7 @@ def compile_and_run_cs(exe, solution, driver):
 
 def execute(cmd, cwd):
     try:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=RUN_TIMEOUT)
+        return run_proc(cmd, RUN_TIMEOUT, cwd, limits=True)
     except subprocess.TimeoutExpired as e:
         e.cg_stage = 'run'
         raise

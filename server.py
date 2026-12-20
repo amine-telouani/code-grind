@@ -8,7 +8,8 @@ Serves the app, fetches problem statements from LeetCode's public API (cached in
 Binds to 127.0.0.1 only. The run endpoint rejects cross-site requests, because
 it executes code.
 """
-import argparse, html, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, hmac, html, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time
+import urllib.parse
 import urllib.error, urllib.request, webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -179,8 +180,7 @@ def run_code(job):
             with open(job_path, 'w', encoding='utf-8') as f:
                 json.dump({'code': code, 'meta': meta, 'inputs': inputs}, f)
             try:
-                p = subprocess.run(cmd + [job_path], cwd=tmp, capture_output=True, text=True, encoding='utf-8',
-                                   errors='replace', timeout=RUN_TIMEOUT)
+                p = compiled.run_proc(cmd + [job_path], RUN_TIMEOUT, tmp, limits=True)
             except subprocess.TimeoutExpired:
                 return {'status': 'tle', 'error': f'Time Limit Exceeded: the run took longer than {RUN_TIMEOUT}s. Look for an infinite loop or a slow algorithm.'}
         marker = '@@CODEGRIND_RESULT@@'
@@ -225,15 +225,61 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()
 
+    # ---------------------------------------------------------- access control
+    # Local mode (no password): only 127.0.0.1/localhost Host headers, as before.
+    # Remote mode (CODEGRIND_PASSWORD set): any Host, but every request needs a
+    # session cookie from /login, and POSTs must come from the same origin.
+    def _same_origin(self):
+        origin = self.headers.get('Origin')
+        if not origin:
+            return True
+        return urllib.parse.urlsplit(origin).netloc == self.headers.get('Host')
+
     def _allowed(self):
+        if PASSWORD:
+            return self._authed() and self._same_origin()
         port = self.server.server_address[1]
         hosts = {f'127.0.0.1:{port}', f'localhost:{port}'}
+        origins = {f'http://{h}' for h in hosts}
+        cs = codespace_host(port)
+        if cs:  # GitHub Codespaces forwards a private port as https://<codespace>-<port>.<domain>
+            hosts.add(cs)
+            origins.add(f'https://{cs}')
         if self.headers.get('Host') not in hosts:  # blocks DNS rebinding
             return False
         origin = self.headers.get('Origin')
-        if origin and origin not in {f'http://{h}' for h in hosts}:  # blocks cross-site calls
+        if origin and origin not in origins:  # blocks cross-site calls
             return False
         return True
+
+    def _cookie(self, name):
+        for part in (self.headers.get('Cookie') or '').split(';'):
+            k, _, v = part.strip().partition('=')
+            if k == name:
+                return v
+        return None
+
+    def _authed(self):
+        return not PASSWORD or check_session(self._cookie(SESSION_COOKIE))
+
+    def _secure(self):
+        return self.headers.get('X-Forwarded-Proto', '').lower() == 'https'
+
+    def _redirect(self, where, cookie=None):
+        self.send_response(303)
+        self.send_header('Location', where)
+        if cookie:
+            self.send_header('Set-Cookie', cookie)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
+    def _html(self, code, body):
+        data = body.encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def _json(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode()
@@ -243,11 +289,24 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _login_page(self, error=''):
+        msg = f'<p class="err">{html.escape(error)}</p>' if error else ''
+        return self._html(401 if error else 200, LOGIN_HTML.replace('{{ERROR}}', msg))
+
     def do_GET(self):
-        if self.path.startswith('/api/'):
+        path = urllib.parse.urlsplit(self.path).path
+        if PASSWORD and path == '/login':
+            return self._login_page()
+        if PASSWORD and path == '/logout':
+            return self._redirect('/login', f'{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax')
+        if PASSWORD and not self._authed():
+            if path.startswith('/api/'):
+                return self._json(401, {'error': 'Please sign in again.', 'login': True})
+            return self._redirect('/login')
+        if path.startswith('/api/'):
             if not self._allowed():
                 return self._json(403, {'error': 'forbidden'})
-            m = re.match(r'^/api/problem/([a-z0-9-]+)$', self.path)
+            m = re.match(r'^/api/problem/([a-z0-9-]+)$', path)
             if m and SLUG_RE.match(m.group(1)):
                 try:
                     return self._json(200, fetch_question(m.group(1)))
@@ -255,18 +314,24 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json(404, {'error': str(e)})
                 except (urllib.error.URLError, TimeoutError) as e:
                     return self._json(502, {'error': f'Could not reach LeetCode: {e}'})
-            if self.path == '/api/health':
-                return self._json(200, {'ok': True, 'langs': {'python': True, 'javascript': bool(find_node()), **compiled.tool_status()}})
+            if path == '/api/health':
+                return self._json(200, {'ok': True, 'auth': bool(PASSWORD),
+                                        'langs': {'python': True, 'javascript': bool(find_node()), **compiled.tool_status()}})
             return self._json(404, {'error': 'not found'})
-        if self.path.startswith(('/cache/', '/runner/', '/tools/', '/.')) or self.path.endswith('.py'):
+        if path.startswith(('/cache/', '/runner/', '/tools/', '/.')) or path.endswith(('.py', '.toml', '.yaml', 'Dockerfile')):
             return self.send_error(404)
         return super().do_GET()
 
     def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if PASSWORD and path == '/login':
+            return self._do_login()
         if not self._allowed() or self.headers.get('X-CodeGrind') != '1' \
                 or not (self.headers.get('Content-Type') or '').startswith('application/json'):
+            if PASSWORD and not self._authed():
+                return self._json(401, {'status': 'error', 'error': 'Please sign in again.', 'login': True})
             return self._json(403, {'error': 'forbidden'})
-        if self.path != '/api/run':
+        if path != '/api/run':
             return self._json(404, {'error': 'not found'})
         try:
             n = int(self.headers.get('Content-Length') or 0)
@@ -277,15 +342,111 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:  # surface anything unexpected to the UI
             return self._json(500, {'status': 'error', 'error': f'{type(e).__name__}: {e}'})
 
+    def _do_login(self):
+        if not self._same_origin():
+            return self._html(403, 'forbidden')
+        n = min(int(self.headers.get('Content-Length') or 0), 4096)
+        form = urllib.parse.parse_qs(self.rfile.read(n).decode('utf-8', 'replace'))
+        given = (form.get('password') or [''])[0]
+        if not login_throttle.allow():
+            return self._login_page('Too many attempts. Wait a minute and try again.')
+        if not hmac.compare_digest(given.encode(), PASSWORD.encode()):
+            login_throttle.fail()
+            time.sleep(1)
+            return self._login_page('Wrong password.')
+        secure = '; Secure' if self._secure() else ''
+        cookie = f'{SESSION_COOKIE}={make_session()}; Path=/; Max-Age={SESSION_DAYS * 86400}; HttpOnly; SameSite=Lax{secure}'
+        return self._redirect('/', cookie)
+
+
+def codespace_host(port):
+    """The address GitHub Codespaces gives this port, when running inside a codespace."""
+    name = os.environ.get('CODESPACE_NAME')
+    domain = os.environ.get('GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN')
+    return f'{name}-{port}.{domain}' if name and domain else None
+
+
+# ---------------------------------------------------------------- sessions
+SESSION_COOKIE = 'cg_session'
+SESSION_DAYS = 30
+PASSWORD = os.environ.get('CODEGRIND_PASSWORD', '')
+
+
+def _session_key():
+    # Derived from the password: sessions survive restarts and die when the password changes.
+    return hashlib.sha256(b'codegrind-session-v1:' + PASSWORD.encode()).digest()
+
+
+def make_session():
+    issued = str(int(time.time()))
+    sig = hmac.new(_session_key(), issued.encode(), hashlib.sha256).hexdigest()
+    return f'{issued}.{sig}'
+
+
+def check_session(token):
+    if not token or '.' not in token:
+        return False
+    issued, sig = token.split('.', 1)
+    if not issued.isdigit() or time.time() - int(issued) > SESSION_DAYS * 86400:
+        return False
+    good = hmac.new(_session_key(), issued.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, good)
+
+
+class LoginThrottle:
+    """At most 10 wrong passwords per 10 minutes, across all clients."""
+    def __init__(self, limit=10, window=600):
+        self.limit, self.window, self.fails, self.lock = limit, window, [], threading.Lock()
+
+    def allow(self):
+        with self.lock:
+            now = time.time()
+            self.fails = [t for t in self.fails if now - t < self.window]
+            return len(self.fails) < self.limit
+
+    def fail(self):
+        with self.lock:
+            self.fails.append(time.time())
+
+
+login_throttle = LoginThrottle()
+
+LOGIN_HTML = '''<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in - CodeGrind</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #1a1a1a; color: #eff1f6;
+         font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  form { background: #262626; padding: 32px; border-radius: 10px; width: 300px; display: grid; gap: 14px; }
+  h1 { margin: 0 0 4px; font-size: 20px; } h1 span { color: #ffa116; font-family: ui-monospace, Consolas, monospace; }
+  input { background: #303030; color: #eff1f6; border: 1px solid transparent; border-radius: 8px; padding: 10px 12px; font: inherit; }
+  input:focus { outline: none; border-color: #555; }
+  button { background: #ffa116; color: #1a1a1a; border: 0; border-radius: 8px; padding: 10px; font: inherit; font-weight: 600; cursor: pointer; }
+  .err { color: #ff8a9e; margin: 0; }
+</style></head>
+<body><form method="post" action="/login">
+  <h1><span>{ }</span> CodeGrind</h1>
+  {{ERROR}}
+  <input type="password" name="password" placeholder="Password" autofocus required autocomplete="current-password">
+  <button type="submit">Sign in</button>
+</form></body></html>'''
+
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--port', type=int, default=5173)
+    ap.add_argument('--host', default=os.environ.get('HOST', '127.0.0.1'),
+                    help='interface to listen on; use 0.0.0.0 inside a container (requires CODEGRIND_PASSWORD)')
+    ap.add_argument('--port', type=int, default=int(os.environ.get('PORT', 5173)))
     ap.add_argument('--no-browser', action='store_true')
     args = ap.parse_args()
-    srv = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
-    url = f'http://127.0.0.1:{args.port}/'
-    print(f'CodeGrind running at {url}  (Ctrl+C to stop)')
+    if args.host not in ('127.0.0.1', 'localhost', '::1') and not PASSWORD:
+        sys.exit('Refusing to listen on a public interface without a password: this server runs code.\n'
+                 'Set the CODEGRIND_PASSWORD environment variable (use a long random value).')
+    if PASSWORD and len(PASSWORD) < 12:
+        sys.exit('CODEGRIND_PASSWORD is too short; use at least 12 characters.')
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    url = f'http://{"127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host}:{args.port}/'
+    print(f'CodeGrind running at {url}  ({"password protected" if PASSWORD else "local only"}; Ctrl+C to stop)', flush=True)
     if not args.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:

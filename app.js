@@ -184,7 +184,8 @@
   const INSTALL_HINT = { javascript: 'Install Node.js', java: 'Install a JDK or set JAVA_HOME', cpp: 'Install g++ (e.g. MSYS2)', c: 'Install gcc (e.g. MSYS2)', rust: 'Install Rust from rustup.rs', csharp: 'Install the .NET SDK' };
   // which compilers the local server found (filled in by /api/health)
   let TOOLS = null;
-  if (location.protocol !== 'file:') fetch('/api/health').then(r => r.json()).then(h => { TOOLS = h.langs || null; app._filterLangs && app._filterLangs(); app._drawRunBtn && app._drawRunBtn(); }).catch(() => {});
+  if (location.protocol !== 'file:') fetch('/api/health').then(r => r.json()).then(h => { TOOLS = h.langs || null; app._filterLangs && app._filterLangs(); app._drawRunBtn && app._drawRunBtn();
+    if (h.auth && !$('#logoutLink')) $('.topbar-right').insertAdjacentHTML('afterbegin', '<a id="logoutLink" class="btn ghost" href="/logout">Sign out</a> '); }).catch(() => {});
   const FALLBACK_STARTERS = {
     python: 'class Solution:\n    def solve(self):\n        pass\n',
     javascript: 'var solve = function() {\n    \n};\n',
@@ -198,6 +199,7 @@
     let r;
     try { r = await fetch(`/api/problem/${encodeURIComponent(slug)}`); }
     catch { throw new Error(NO_SERVER); }
+    if (r.status === 401) { location.href = '/login'; throw new Error('Signing in…'); }
     const data = await r.json().catch(() => ({ error: `Server error ${r.status}` }));
     if (!r.ok) throw new Error(data.error || `Server error ${r.status}`);
     QCACHE.set(slug, data);
@@ -430,6 +432,7 @@
           body: JSON.stringify({ slug, lang: lang.value, code: code.value, tests: sent.map(c => ({ input: c.input, expected: (c.expected || '').trim() || null })) }),
         });
         res = await r.json();
+        if (r.status === 401 || res.login) { location.href = '/login'; return; }
       } catch (e) { res = { status: 'error', error: NO_SERVER }; }
       running = false; runBtn.textContent = '▶ Run';
       if (!alive()) return;

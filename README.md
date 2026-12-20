@@ -93,9 +93,58 @@ browser  ──►  server.py  ──►  LeetCode public API (statement, exampl
 - Some problems accept several correct answers ("return any valid…"). A different valid answer can show as Wrong Answer.
 - In JavaScript, `MinPriorityQueue`, `MaxPriorityQueue` and `PriorityQueue` are available, like on LeetCode. Other preloaded libraries (lodash) aren't.
 
+## Run it in the cloud for free: GitHub Codespaces
+
+No install and no server to manage: a GitHub Codespace is a cloud machine with all 7 languages set up. It's free for personal GitHub accounts (120 core-hours a month, about 60 hours on the default 2-core machine).
+
+1. On this repo's GitHub page, click **Code → Codespaces → Create codespace on main**.
+2. The first time, the toolchain image builds (about 5–10 minutes), then `tools/selftest.py` checks every language.
+3. CodeGrind starts automatically and opens in a new browser tab. If the tab doesn't open, go to the **Ports** tab and click the globe icon next to **5173**.
+
+Next time, reopen the same codespace from **Code → Codespaces**. It starts in under a minute and the app starts with it.
+
+- **Private:** the app's address only works for your signed-in GitHub account. Forwarded ports are private by default, so keep port 5173 set to private.
+- **It sleeps:** a codespace stops after about 30 minutes of inactivity. Your code and notes are kept in your browser; the codespace keeps its files until you delete it.
+- **Free hours:** check usage under GitHub **Settings → Billing**. Without a payment method on file, GitHub stops codespaces when the free hours run out instead of charging you.
+- **Inside a codespace,** the server accepts only that codespace's own forwarded address (`<name>-5173.app.github.dev`) besides localhost.
+
+## Deploying (private, password protected)
+
+CodeGrind can run online, but **only behind a password**. It runs submitted code and serves LeetCode's problem statements, so it must stay a private, single-user tool. The server enforces this: it won't listen on a public interface unless `CODEGRIND_PASSWORD` is set (12+ characters). With a password set, every page and API call requires signing in. Sessions last 30 days and end when you change the password.
+
+Vercel and other serverless hosts won't work because the judge needs real compilers. Use one of these:
+
+### Option A: a container host (Fly.io, Render, Railway, Google Cloud Run, a VPS…)
+
+The `Dockerfile` installs Python, Node.js, OpenJDK 17, GCC/G++, Rust and the .NET 8 SDK. During the build, `tools/selftest.py --strict` runs a solution in all 7 languages, so a broken toolchain fails the build instead of the live app.
+
+```bash
+docker build -t codegrind .
+docker run -p 8080:8080 -e CODEGRIND_PASSWORD='use-a-long-random-password' codegrind
+```
+
+On a host: deploy the repo with its Dockerfile, set the secret `CODEGRIND_PASSWORD`, and give the service **at least 1 GB of RAM** (Rust and C# builds need it). The server listens on `$PORT` (default 8080). Expect a large image (about 3 GB). The problem cache inside the container is temporary, so statements are re-fetched after a restart.
+
+### Option B: your own PC through Cloudflare Tunnel
+
+The app keeps running on your machine, with the compilers you already have, and gets a public HTTPS address:
+
+```powershell
+$env:CODEGRIND_PASSWORD = 'use-a-long-random-password'
+python server.py --no-browser
+cloudflared tunnel --url http://127.0.0.1:5173
+```
+
+`cloudflared` prints a `https://….trycloudflare.com` address. It changes on every start; a named tunnel on your own domain keeps it fixed. The site is only up while your PC and both commands are running.
+
+### Limits when deployed
+
+- Each run has a 10 s wall-clock limit, plus on Linux 30 s of CPU, 64 MB of output files and 4096 processes, and its process tree is killed on timeout. Code runs as an unprivileged user without access to the server's secrets. That's enough for a private tool, not for letting strangers run code.
+- LeetCode may block or challenge requests from cloud servers. If statements fail to load on a host, Option B (your home connection) is the fallback.
+
 ## Security
 
-The server listens on `127.0.0.1` only. Because it executes code, the run endpoint rejects requests from other websites: it checks the Origin and Host headers and requires a custom header. Server-side files (`*.py`, `cache/`, `runner/`, `tools/`) aren't served.
+Locally, the server listens on `127.0.0.1` only. Because it executes code, the run endpoint rejects requests from other websites: it checks the Origin and Host headers and requires a custom header. With `CODEGRIND_PASSWORD` set, it also requires a signed session cookie, and logins are throttled. Server-side files (`*.py`, `Dockerfile`, `cache/`, `runner/`, `tools/`) aren't served.
 
 ## Refreshing the problem list
 
@@ -120,6 +169,10 @@ runner/compiled.py    C / C++ / Rust / C# driver generators and the shared compi
 runner/java_gen.py    Java driver generator and JDK discovery
 data/problems.js      generated problem list (window.PROBLEMS)
 tools/build_data.py   builds data/problems.js
+tools/selftest.py     runs a solution in every language (used by the Docker build and Codespaces)
+tools/codespace-start.sh  starts the app inside a GitHub Codespace
+.devcontainer/        GitHub Codespaces setup (builds the Dockerfile's toolchains stage)
+Dockerfile            container with all 7 toolchains, for private deployment
 ```
 
 Problem statements and titles belong to LeetCode. This project isn't affiliated with LeetCode. It fetches public problem data for personal practice and doesn't redistribute statements.

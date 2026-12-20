@@ -1,0 +1,30 @@
+{
+  // GitHub Codespaces: Code -> Codespaces -> "Create codespace on main".
+  // Builds the toolchain image (all 7 languages), checks every language once,
+  // then starts CodeGrind each time the codespace opens and opens it in a new tab.
+  // The forwarded port is private: only your signed-in GitHub account can open it.
+  "name": "CodeGrind",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": "..",
+    "target": "toolchains"
+  },
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb"
+  },
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": {
+      "label": "CodeGrind",
+      "onAutoForward": "openBrowser"
+    }
+  },
+  "postCreateCommand": "python3 tools/selftest.py",
+  "postAttachCommand": "bash tools/codespace-start.sh",
+  "customizations": {
+    "codespaces": {
+      "openFiles": ["README.md"]
+    }
+  }
+}
