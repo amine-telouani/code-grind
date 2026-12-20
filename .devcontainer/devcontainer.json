@@ -25,6 +25,7 @@
     }
   },
   "postCreateCommand": "python3 tools/selftest.py",
+  "postStartCommand": "bash tools/codespace-start.sh --background",
   "postAttachCommand": "bash tools/codespace-start.sh",
   "customizations": {
     "codespaces": {
