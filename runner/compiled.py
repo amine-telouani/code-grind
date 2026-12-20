@@ -1077,7 +1077,12 @@ def compile_and_run_cs(exe, solution, driver):
   </PropertyGroup>
 </Project>
 ''')
-    for name, text in (('Solution.cs', solution), ('Driver.cs', driver)):
+    # The file name must match the #line "solution.cs" directive exactly: on Linux the
+    # compiler opens that path, and file names are case-sensitive.
+    old = os.path.join(d, 'Solution.cs')
+    if os.path.exists(old):
+        os.remove(old)  # left over from an older version; would be compiled twice on Linux
+    for name, text in (('solution.cs', solution), ('Driver.cs', driver)):
         with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
             f.write(text)
     restored = os.path.exists(os.path.join(d, 'obj', 'project.assets.json'))
