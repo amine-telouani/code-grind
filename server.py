@@ -359,10 +359,34 @@ class Handler(SimpleHTTPRequestHandler):
         return self._redirect('/', cookie)
 
 
+_CS_KEYS = ('CODESPACE_NAME', 'GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN')
+_cs_cache = None
+
+
+def _codespace_vars():
+    """Codespace name and forwarding domain. They are not always in the process environment
+    (e.g. when started over SSH), so fall back to the file Codespaces writes them to,
+    reading only these two keys."""
+    global _cs_cache
+    if _cs_cache is None:
+        vals = {k: os.environ.get(k, '') for k in _CS_KEYS}
+        if not all(vals.values()):
+            try:
+                with open('/workspaces/.codespaces/shared/.env', encoding='utf-8') as f:
+                    for line in f:
+                        k, _, v = line.strip().partition('=')
+                        if k in _CS_KEYS and not vals[k]:
+                            vals[k] = v.strip().strip('"\'')
+            except OSError:
+                pass
+        _cs_cache = vals
+    return _cs_cache
+
+
 def codespace_host(port):
     """The address GitHub Codespaces gives this port, when running inside a codespace."""
-    name = os.environ.get('CODESPACE_NAME')
-    domain = os.environ.get('GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN')
+    v = _codespace_vars()
+    name, domain = v['CODESPACE_NAME'], v['GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN']
     return f'{name}-{port}.{domain}' if name and domain else None
 
 
