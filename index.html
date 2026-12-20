@@ -50,6 +50,9 @@
           <option value="title">Sort: Title</option>
           <option value="difficulty">Sort: Difficulty</option>
         </select>
+        <label class="toggle" title="Hide premium-only problems and SQL/shell/concurrency problems, which can't be run here">
+          <input type="checkbox" id="fRunnable"> Only problems I can run
+        </label>
         <button class="btn ghost" id="clearFilters">Reset</button>
         <span class="count" id="resultCount"></span>
       </div>
@@ -59,8 +62,9 @@
           <div class="c-status">Status</div>
           <div class="c-title">Title</div>
           <div class="c-topics">Topics</div>
-          <div class="c-pop">Popularity</div>
+          <div class="c-ac">Acceptance</div>
           <div class="c-diff">Difficulty</div>
+          <div class="c-pop">Popularity</div>
           <div class="c-star"></div>
         </div>
         <div id="rows"></div>
@@ -79,6 +83,7 @@
         <ul class="tips">
           <li><kbd>/</kbd> focus search</li>
           <li><kbd>R</kbd> random problem</li>
+          <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> run code</li>
           <li><kbd>Ctrl</kbd>+<kbd>S</kbd> save code</li>
           <li><kbd>Esc</kbd> back to list</li>
         </ul>
@@ -94,28 +99,26 @@
       <div class="pane-tabs">
         <button class="tab active" data-tab="desc">Description</button>
         <button class="tab" data-tab="notes">Notes</button>
+        <div class="spacer"></div>
+        <a class="btn ghost sm" id="prevProb" title="Previous problem">‹</a>
+        <a class="btn ghost sm" id="nextProb" title="Next problem">›</a>
       </div>
       <div class="pane-body" data-panel="desc">
-        <div class="prob-nav">
-          <a class="btn ghost sm" id="prevProb">‹ Prev</a>
-          <a class="btn ghost sm" id="nextProb">Next ›</a>
-        </div>
         <h1 id="pTitle"></h1>
         <div class="meta">
           <span class="diff" id="pDiff"></span>
           <span class="status-pill" id="pStatus"></span>
+          <span class="muted small" id="pAc"></span>
           <button class="star-btn" id="pStar" title="Star">☆</button>
+          <div class="spacer"></div>
+          <a id="pLink" class="muted small ext" target="_blank" rel="noopener">LeetCode ↗</a>
         </div>
         <div class="tags" id="pTags"></div>
-        <div class="callout">
-          <p>The full problem statement, examples and judge live on LeetCode.</p>
-          <a id="pLink" class="btn primary" target="_blank" rel="noopener">Open problem on LeetCode ↗</a>
-        </div>
-        <div class="pop-block">
-          <div class="label">Popularity</div>
-          <div class="bar big"><span id="pPop"></span></div>
-          <div class="muted" id="pPopNum"></div>
-        </div>
+        <div class="statement" id="pContent"><div class="loading">Loading problem…</div></div>
+        <details class="hints hidden" id="pHintsWrap">
+          <summary>Hints</summary>
+          <ol id="pHints"></ol>
+        </details>
         <div class="mark-row">
           <span class="label">Mark as</span>
           <button class="btn sm" data-mark="todo">Todo</button>
@@ -140,23 +143,37 @@
         <select id="lang">
           <option value="python">Python3</option>
           <option value="javascript">JavaScript</option>
-          <option value="typescript">TypeScript</option>
           <option value="java">Java</option>
           <option value="cpp">C++</option>
-          <option value="go">Go</option>
+          <option value="c">C</option>
           <option value="rust">Rust</option>
           <option value="csharp">C#</option>
         </select>
         <div class="timer" id="timer" title="Click to start / pause, double-click to reset">⏱ 00:00</div>
         <div class="spacer"></div>
         <span class="muted small" id="saveState"></span>
-        <button class="btn ghost sm" id="resetCode">Reset</button>
-        <button class="btn sm" id="saveCode">Save</button>
-        <button class="btn sm success" id="submitBtn">Mark Solved</button>
+        <button class="btn ghost sm" id="resetCode" title="Restore the starter code">Reset</button>
+        <button class="btn sm run" id="runBtn" title="Run against the test cases (Ctrl+Enter)">▶ Run</button>
       </div>
       <div class="editor">
         <pre class="gutter" id="gutter">1</pre>
         <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      </div>
+      <div class="hsplitter" id="hsplitter"></div>
+      <div class="console" id="console">
+        <div class="pane-tabs">
+          <button class="tab active" data-ctab="cases">Testcase</button>
+          <button class="tab" data-ctab="result">Test Result</button>
+          <div class="spacer"></div>
+          <button class="link-btn small" id="resetCases" title="Restore the example test cases">Reset testcases</button>
+        </div>
+        <div class="console-body" data-cpanel="cases">
+          <div class="case-tabs" id="caseTabs"></div>
+          <div id="caseEditor"></div>
+        </div>
+        <div class="console-body hidden" data-cpanel="result" id="resultPanel">
+          <div class="muted empty-result">Run your code to see results here.</div>
+        </div>
       </div>
     </div>
   </section>
