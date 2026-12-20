@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeGrind</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <a href="#/" class="brand"><span class="brand-mark">{ }</span> CodeGrind</a>
+  <nav>
+    <a href="#/" data-nav="list">Problems</a>
+    <a href="#/progress" data-nav="progress">Progress</a>
+  </nav>
+  <div class="topbar-right">
+    <button id="randomBtn" class="btn ghost" title="Pick a random problem from the current filter">🎲 Random</button>
+  </div>
+</header>
+
+<main id="app"></main>
+
+<!-- ============ LIST VIEW ============ -->
+<template id="tpl-list">
+  <section class="list-page">
+    <div class="list-main">
+      <div class="topics-bar">
+        <div class="topic-chips" id="topicChips"></div>
+        <button class="link-btn" id="toggleTopics">Show all topics</button>
+      </div>
+
+      <div class="toolbar">
+        <div class="search">
+          <span>⌕</span>
+          <input id="search" type="search" placeholder="Search questions" autocomplete="off">
+        </div>
+        <select id="fDifficulty">
+          <option value="">Difficulty</option>
+          <option>Easy</option><option>Medium</option><option>Hard</option>
+        </select>
+        <select id="fStatus">
+          <option value="">Status</option>
+          <option value="todo">Todo</option>
+          <option value="attempted">Attempted</option>
+          <option value="solved">Solved</option>
+          <option value="starred">Starred</option>
+        </select>
+        <select id="fSort">
+          <option value="popularity">Sort: Popularity</option>
+          <option value="title">Sort: Title</option>
+          <option value="difficulty">Sort: Difficulty</option>
+        </select>
+        <button class="btn ghost" id="clearFilters">Reset</button>
+        <span class="count" id="resultCount"></span>
+      </div>
+
+      <div class="table">
+        <div class="thead row">
+          <div class="c-status">Status</div>
+          <div class="c-title">Title</div>
+          <div class="c-topics">Topics</div>
+          <div class="c-pop">Popularity</div>
+          <div class="c-diff">Difficulty</div>
+          <div class="c-star"></div>
+        </div>
+        <div id="rows"></div>
+      </div>
+
+      <div class="pager" id="pager"></div>
+    </div>
+
+    <aside class="list-side">
+      <div class="card">
+        <h3>Solved</h3>
+        <div class="ring-wrap" id="ringSmall"></div>
+      </div>
+      <div class="card">
+        <h3>Shortcuts</h3>
+        <ul class="tips">
+          <li><kbd>/</kbd> focus search</li>
+          <li><kbd>R</kbd> random problem</li>
+          <li><kbd>Ctrl</kbd>+<kbd>S</kbd> save code</li>
+          <li><kbd>Esc</kbd> back to list</li>
+        </ul>
+      </div>
+    </aside>
+  </section>
+</template>
+
+<!-- ============ PROBLEM VIEW ============ -->
+<template id="tpl-problem">
+  <section class="workspace">
+    <div class="pane left">
+      <div class="pane-tabs">
+        <button class="tab active" data-tab="desc">Description</button>
+        <button class="tab" data-tab="notes">Notes</button>
+      </div>
+      <div class="pane-body" data-panel="desc">
+        <div class="prob-nav">
+          <a class="btn ghost sm" id="prevProb">‹ Prev</a>
+          <a class="btn ghost sm" id="nextProb">Next ›</a>
+        </div>
+        <h1 id="pTitle"></h1>
+        <div class="meta">
+          <span class="diff" id="pDiff"></span>
+          <span class="status-pill" id="pStatus"></span>
+          <button class="star-btn" id="pStar" title="Star">☆</button>
+        </div>
+        <div class="tags" id="pTags"></div>
+        <div class="callout">
+          <p>The full problem statement, examples and judge live on LeetCode.</p>
+          <a id="pLink" class="btn primary" target="_blank" rel="noopener">Open problem on LeetCode ↗</a>
+        </div>
+        <div class="pop-block">
+          <div class="label">Popularity</div>
+          <div class="bar big"><span id="pPop"></span></div>
+          <div class="muted" id="pPopNum"></div>
+        </div>
+        <div class="mark-row">
+          <span class="label">Mark as</span>
+          <button class="btn sm" data-mark="todo">Todo</button>
+          <button class="btn sm" data-mark="attempted">Attempted</button>
+          <button class="btn sm success" data-mark="solved">Solved ✓</button>
+        </div>
+        <div class="similar">
+          <div class="label">Similar problems</div>
+          <ul id="pSimilar"></ul>
+        </div>
+      </div>
+      <div class="pane-body hidden" data-panel="notes">
+        <textarea id="pNotes" class="notes" placeholder="Approach, complexity, edge cases, gotchas…"></textarea>
+        <div class="muted small">Notes save automatically.</div>
+      </div>
+    </div>
+
+    <div class="splitter" id="splitter"></div>
+
+    <div class="pane right">
+      <div class="editor-head">
+        <select id="lang">
+          <option value="python">Python3</option>
+          <option value="javascript">JavaScript</option>
+          <option value="typescript">TypeScript</option>
+          <option value="java">Java</option>
+          <option value="cpp">C++</option>
+          <option value="go">Go</option>
+          <option value="rust">Rust</option>
+          <option value="csharp">C#</option>
+        </select>
+        <div class="timer" id="timer" title="Click to start / pause, double-click to reset">⏱ 00:00</div>
+        <div class="spacer"></div>
+        <span class="muted small" id="saveState"></span>
+        <button class="btn ghost sm" id="resetCode">Reset</button>
+        <button class="btn sm" id="saveCode">Save</button>
+        <button class="btn sm success" id="submitBtn">Mark Solved</button>
+      </div>
+      <div class="editor">
+        <pre class="gutter" id="gutter">1</pre>
+        <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      </div>
+    </div>
+  </section>
+</template>
+
+<!-- ============ PROGRESS VIEW ============ -->
+<template id="tpl-progress">
+  <section class="progress-page">
+    <div class="card wide">
+      <h2>Your progress</h2>
+      <div class="progress-grid">
+        <div id="ringBig"></div>
+        <div class="diff-bars" id="diffBars"></div>
+      </div>
+    </div>
+    <div class="card wide">
+      <h3>Topic coverage</h3>
+      <div class="topic-progress" id="topicProgress"></div>
+    </div>
+    <div class="card wide">
+      <h3>Recently solved</h3>
+      <ul class="recent" id="recent"></ul>
+    </div>
+    <div class="card wide">
+      <h3>Backup</h3>
+      <p class="muted">Progress, notes and code live in this browser's local storage. Export them to move to another machine.</p>
+      <div class="row-btns">
+        <button class="btn" id="exportBtn">Export JSON</button>
+        <label class="btn ghost">Import JSON<input type="file" id="importFile" accept="application/json" hidden></label>
+        <button class="btn danger ghost" id="wipeBtn">Reset all progress</button>
+      </div>
+    </div>
+  </section>
+</template>
+
+<script src="data/problems.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
