@@ -20,7 +20,7 @@ function Fail([string]$msg) {
   exit 1
 }
 
-function Gh([string[]]$ghArgs) {
+function Invoke-GhCli([string[]]$ghArgs) {
   $out = & gh @ghArgs 2>&1
   if ($LASTEXITCODE -ne 0) {
     $text = ($out | Out-String).Trim()
@@ -37,25 +37,25 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Fail 'The GitHub CLI 
 
 Write-Host 'CodeGrind' -ForegroundColor Yellow
 Write-Host 'Looking for your codespace...'
-$list = @(Gh @('codespace', 'list', '-R', $Repo, '--json', 'name,state,displayName') | ConvertFrom-Json)
+$list = @(Invoke-GhCli @('codespace', 'list', '-R', $Repo, '--json', 'name,state,displayName') | ConvertFrom-Json)
 $cs = $list | Where-Object { $_.displayName -eq 'codegrind' } | Select-Object -First 1
 if (-not $cs) { $cs = $list | Select-Object -First 1 }
 
 if (-not $cs) {
   Write-Host 'No codespace yet: creating one (the first build takes a few minutes)...'
-  $name = (Gh @('codespace', 'create', '-R', $Repo, '-b', 'main', '-m', 'basicLinux32gb', '--idle-timeout', '30m', '--display-name', 'codegrind')).Split("`n")[-1].Trim()
+  $name = (Invoke-GhCli @('codespace', 'create', '-R', $Repo, '-b', 'main', '-m', 'basicLinux32gb', '--idle-timeout', '30m', '--display-name', 'codegrind')).Split("`n")[-1].Trim()
 } else {
   $name = $cs.name
   if ($cs.state -ne 'Available') {
     Write-Host "Waking up the codespace (it was $($cs.state.ToLower()))..."
-    Gh @('api', '-X', 'POST', "user/codespaces/$name/start") | Out-Null
+    Invoke-GhCli @('api', '-X', 'POST', "user/codespaces/$name/start") | Out-Null
   }
 }
 
 # wait for the codespace itself
 $deadline = (Get-Date).AddMinutes(10)
 do {
-  $state = Gh @('api', "user/codespaces/$name", '--jq', '.state')
+  $state = Invoke-GhCli @('api', "user/codespaces/$name", '--jq', '.state')
   if ($state -eq 'Available') { break }
   if ($state -in @('Failed', 'Deleted', 'Unavailable')) { Fail "The codespace is $state. Open https://github.com/codespaces to check on it." }
   Write-Host "  codespace: $state..."
@@ -65,7 +65,7 @@ if ($state -ne 'Available') { Fail 'The codespace did not start within 10 minute
 
 # wait for the app; private ports accept the GitHub token in the X-Github-Token header
 $app = "https://$name-5173.app.github.dev/"
-$token = Gh @('auth', 'token')
+$token = Invoke-GhCli @('auth', 'token')
 Write-Host 'Waiting for the app to start...'
 $ready = $false
 $deadline = (Get-Date).AddMinutes(3)
