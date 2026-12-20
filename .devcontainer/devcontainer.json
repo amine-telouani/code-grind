@@ -9,6 +9,10 @@
     "context": "..",
     "target": "toolchains"
   },
+  // SSH lets `gh codespace ssh` / `gh codespace logs` reach the codespace from a local terminal
+  "features": {
+    "ghcr.io/devcontainers/features/sshd:1": {}
+  },
   "hostRequirements": {
     "cpus": 2,
     "memory": "8gb"
