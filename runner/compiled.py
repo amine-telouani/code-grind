@@ -911,7 +911,11 @@ SECRET_ENV = re.compile(r'PASSWORD|SECRET|TOKEN|API_?KEY|CREDENTIAL|PRIVATE', re
 
 def clean_env():
     """Environment for compilers and user programs, without the server's secrets."""
-    return {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}
+    env = {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}
+    # .NET's W^X protection double-maps code through a large file, which trips the
+    # 64 MB file-size limit on Linux (SIGXFSZ). Turn it off for judged programs.
+    env['DOTNET_EnableWriteXorExecute'] = '0'
+    return env
 
 
 def _user_limits():  # runs in the child just before exec (POSIX only)
